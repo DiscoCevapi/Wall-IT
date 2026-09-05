@@ -56,6 +56,7 @@ package() {
   install -m755 "${_src}/wall-it-keybind-config.py" "${pkgdir}/usr/lib/wall-it/wall-it-keybind-config.py"
   install -m755 "${_src}/wall-it-keyd-manager.py" "${pkgdir}/usr/lib/wall-it/wall-it-keyd-manager.py"
   install -m755 "${_src}/wall-it-labwc-backend.py" "${pkgdir}/usr/lib/wall-it/wall-it-labwc-backend.py"
+  install -m755 "${_src}/wall-it-wayfire-backend.py" "${pkgdir}/usr/lib/wall-it/wall-it-wayfire-backend.py"
   install -m755 "${_src}/wall-it-x11-backend.py" "${pkgdir}/usr/lib/wall-it/wall-it-x11-backend.py"
   install -m755 "${_src}/wall-it-monitor-state.py" "${pkgdir}/usr/lib/wall-it/wall-it-monitor-state.py"
   install -m755 "${_src}/wall-it-tray.py" "${pkgdir}/usr/lib/wall-it/wall-it-tray.py"
