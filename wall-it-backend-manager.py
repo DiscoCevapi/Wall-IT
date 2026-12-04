@@ -312,6 +312,21 @@ class BackendManager:
             print(f"Info: Labwc backend import failed: {e}", file=sys.stderr)
         except Exception as e:
             print(f"Warning: Failed to load Labwc backend: {type(e).__name__}: {e}", file=sys.stderr)
+
+        # Import Wayfire backend
+        try:
+            wayfire_backend_path = Path(__file__).parent / "wall-it-wayfire-backend.py"
+            if wayfire_backend_path.exists():
+                spec = importlib.util.spec_from_file_location("wayfire_backend", wayfire_backend_path)
+                wayfire_module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(wayfire_module)
+                self.backends['wayfire'] = wayfire_module.WayfireBackend
+            else:
+                print(f"Info: Wayfire backend file not found at {wayfire_backend_path}", file=sys.stderr)
+        except ImportError as e:
+            print(f"Info: Wayfire backend import failed: {e}", file=sys.stderr)
+        except Exception as e:
+            print(f"Warning: Failed to load Wayfire backend: {type(e).__name__}: {e}", file=sys.stderr)
     
     def _detect_backend(self):
         """Auto-detect the appropriate backend"""
@@ -328,21 +343,26 @@ class BackendManager:
         if x11_display and not wayland_display:
             preferred_order = ['x11', 'kde']  # KDE can run on X11 too
         elif 'kde' in current_desktop:
-            preferred_order = ['kde', 'niri', 'hyprland', 'labwc']
+            preferred_order = ['kde', 'niri', 'hyprland', 'labwc', 'wayfire']
         elif 'hyprland' in current_desktop.lower():
-            preferred_order = ['hyprland', 'niri', 'kde', 'labwc']
+            preferred_order = ['hyprland', 'niri', 'kde', 'labwc', 'wayfire']
+        elif 'wayfire' in current_desktop.lower() or (
+            wayland_display and
+            subprocess.run(['pgrep', '-x', 'wayfire'], capture_output=True).returncode == 0
+        ):
+            preferred_order = ['wayfire', 'labwc', 'niri', 'hyprland', 'kde']
         elif 'labwc' in current_desktop.lower() or (
             'wlroots' in current_desktop.lower() and
             subprocess.run(['pgrep', 'labwc'], capture_output=True).returncode == 0
         ):
-            preferred_order = ['labwc', 'niri', 'kde', 'hyprland']
+            preferred_order = ['labwc', 'niri', 'kde', 'hyprland', 'wayfire']
         elif 'niri' in current_desktop.lower():
-            preferred_order = ['niri', 'hyprland', 'kde', 'labwc']
+            preferred_order = ['niri', 'hyprland', 'kde', 'labwc', 'wayfire']
         elif 'openbox' in current_desktop.lower() or 'openbox' in os.environ.get('DESKTOP_SESSION', '').lower():
             preferred_order = ['x11']
         else:
             # Default order: try Niri first (since it's mentioned in the project name), then others
-            preferred_order = ['niri', 'hyprland', 'kde', 'labwc', 'x11']
+            preferred_order = ['niri', 'hyprland', 'kde', 'labwc', 'wayfire', 'x11']
         
         # Try backends in preferred order
         for name in preferred_order:
