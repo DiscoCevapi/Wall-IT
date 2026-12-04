@@ -4,6 +4,33 @@
 
 A professional, modular wallpaper manager for Linux with support for multiple desktop environments, per-monitor wallpaper management, photo effects, and Material You color theming via matugen.
 
+## Gallery-first interface
+
+The GTK4 interface now separates browsing from desktop changes:
+
+- Choose a display card, or explicitly choose **All displays**.
+- Search filenames and sort the collection by name or newest first.
+- Select an image to preview its fit and photo effect at the target display's aspect ratio.
+- Choose **Apply to …** to change the desktop. Double-click remains a quick-apply shortcut.
+- On narrow windows, use the preview button to open a dedicated preview page and **Collection** to return.
+- **Fit with blurred background** exposes the existing Fit-Blur mode.
+- Preferences contain dynamic colors, automation, shortcut targeting, tray/system settings, imports and optional weather actions.
+- Removal moves an image into `.removed` rather than permanently deleting it. The confirmation defaults to Cancel.
+
+Preview generation does not apply wallpapers, save effect/fit choices, or invoke Matugen. Effects are rendered on a downsampled preview; full-resolution results can differ slightly. Apply operations are serialized and delegate theme synchronization to the existing setter once. A disconnected target cannot silently fall back to another display.
+
+`wall_it_ui.py` contains the interface; `wall_it_library.py` contains deterministic collection ordering, bounded background workers, thumbnail caching and preview rendering. Desktop integrations can call `wall_it_ui.install(gui)` after configuring their backend adapters. The interface requires GTK 4.12 or newer.
+
+Run the regression suite with `pytest -q tests`. GTK workflow tests use temporary state and mocked wallpaper setters, and skip when no display is available.
+
+### Redesign verification
+
+The 2026-12-04 validation passed all 26 application tests. Coverage includes deterministic search/sort order, size-aware thumbnail caching, bounded workers, cancellation of obsolete results, non-destructive previews, Fit-Blur, explicit secondary-display targeting, disconnected-display safeguards, serialized apply operations, backend-failure recovery, preferences and imports that preserve existing files.
+
+The GUI makes one call to the configured wallpaper setter per apply and does not request a second Matugen refresh. Existing desktop adapters remain responsible for their wallpaper/theme pipeline. Wide and narrow GTK layouts were also rendered and checked without applying real wallpapers.
+
+The managed Labwc deployment loads the UI from user-owned files after installing its backend adapter; no package-owned files are overwritten. An existing GUI process must be fully quit and reopened to load upgraded Python code. A successful isolated startup test is not proof of a physical monitor hotplug or display-manager login.
+
 ## ✨ Features
 
 - 🖼️ **Multi-Monitor Support** - Independent wallpaper management per monitor
@@ -59,6 +86,7 @@ cd wall-it
 
 # Or manually:
 cp wall-it-*.py ~/.local/bin/
+cp wall_it_ui.py wall_it_library.py ~/.local/bin/
 cp wall-it-next ~/.local/bin/
 cp wall-it-prev ~/.local/bin/
 cp start-wall-it ~/.local/bin/

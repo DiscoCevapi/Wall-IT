@@ -9,7 +9,7 @@ depends=(
   'python'
   'python-gobject'
   'python-cairo'
-  'gtk4'
+  'gtk4>=4.12'
   'python-pillow'
   'python-numpy'
 )
@@ -47,6 +47,8 @@ package() {
   install -m755 "${_src}/wall-it-next" "${pkgdir}/usr/lib/wall-it/wall-it-next"
   install -m755 "${_src}/wall-it-prev" "${pkgdir}/usr/lib/wall-it/wall-it-prev"
   install -m755 "${_src}/wallpaper-gui.py" "${pkgdir}/usr/lib/wall-it/wallpaper-gui.py"
+  install -m644 "${_src}/wall_it_ui.py" "${pkgdir}/usr/lib/wall-it/wall_it_ui.py"
+  install -m644 "${_src}/wall_it_library.py" "${pkgdir}/usr/lib/wall-it/wall_it_library.py"
   install -m755 "${_src}/wall-it-backend-manager.py" "${pkgdir}/usr/lib/wall-it/wall-it-backend-manager.py"
   install -m755 "${_src}/wall-it-common.py" "${pkgdir}/usr/lib/wall-it/wall-it-common.py"
   install -m755 "${_src}/wall-it-config.py" "${pkgdir}/usr/lib/wall-it/wall-it-config.py"

@@ -9,7 +9,7 @@ pkgbase = wall-it-git
 	depends = python
 	depends = python-gobject
 	depends = python-cairo
-	depends = gtk4
+	depends = gtk4>=4.12
 	depends = python-pillow
 	depends = python-numpy
 	optdepends = awww: wallpaper daemon backend used by start-wall-it

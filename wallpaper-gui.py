@@ -4687,7 +4687,9 @@ def main():
     ensure_app_icon()
 
     print("🖼️ Starting Wall-IT...")
-    print("✅ Features: System tray, Monitor scaling, Timer, Photo effects, Web interface")
+    from wall_it_ui import install
+    install(sys.modules[__name__])
+    print("✅ Gallery, display targeting, non-destructive previews and dynamic colors")
     app = WallpaperApplication()
     return app.run(sys.argv)
 
