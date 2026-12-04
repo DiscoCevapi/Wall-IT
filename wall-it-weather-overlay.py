@@ -816,6 +816,7 @@ class GLView:
         self.tex_gen = -1
 
         self.area = Gtk.GLArea()
+        self.area.set_required_version(3, 3)
         self.area.set_has_depth_buffer(False)
         self.area.set_has_stencil_buffer(False)
         try:
@@ -831,9 +832,18 @@ class GLView:
         area.make_current()
         if area.get_error() is not None:
             print(f"\u274c GLArea error: {area.get_error()}")
+            self.app.fail()
             return
         try:
-            self.ctx = moderngl.create_context(require=330)
+            # GTK already owns the current EGL context. create_context() can
+            # fall back to GLX after the first window populates ModernGL's
+            # default cache. Explicit initialization attaches a NEW wrapper to
+            # this GLArea's current context, including on the second monitor.
+            # Do not use standalone=True: that would replace GTK's context.
+            moderngl.init_context()
+            self.ctx = moderngl.get_context()
+            if self.ctx.version_code < 330:
+                raise RuntimeError("Weather shaders require OpenGL 3.3 or newer")
         except Exception as exc:
             print(f"\u274c Failed to create GL context: {exc}")
             self.app.fail()
@@ -850,6 +860,7 @@ class GLView:
         self._upload_texture()
 
     def on_unrealize(self, area):
+        area.make_current()
         for vao in self.vaos.values():
             try:
                 vao.release()
@@ -952,6 +963,7 @@ class WeatherOverlay:
         self.views = []
         self._start = time.monotonic()
         self._stopping = False
+        self._failed = False
         self.app = Gtk.Application(application_id="dev.wallit.WeatherOverlay")
         self.app.connect("activate", self.on_activate)
 
@@ -1080,6 +1092,7 @@ class WeatherOverlay:
 
     # ── shutdown ─────────────────────────────────────────────────────────────
     def fail(self):
+        self._failed = True
         if not self._stopping:
             print("\u274c GPU initialisation failed - exiting")
             self.quit()
@@ -1096,7 +1109,8 @@ class WeatherOverlay:
         self.app.quit()
 
     def run(self):
-        return self.app.run(None)
+        status = self.app.run(None)
+        return status or int(self._failed)
 
 
 def main():

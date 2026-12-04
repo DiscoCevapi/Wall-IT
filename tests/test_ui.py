@@ -199,3 +199,42 @@ def test_import_keeps_existing_files_and_adds_new_images(window, tmp_path):
     wait_for(lambda: len(window.grid_view.wallpapers) == 4)
     assert (window.config.wallpaper_dir / "apple.png").read_bytes() == existing
     assert (window.config.wallpaper_dir / "new.png").is_file()
+
+
+def test_weather_controls_are_visible_on_main_and_narrow_preview_pages(window, monkeypatch):
+    assert window.weather_controls.get_parent() == window.get_child()
+    assert window.weather_suggest_button.get_visible()
+    assert window.weather_overlay_button.get_label() == "Start animation"
+    monkeypatch.setattr(window, "get_width", lambda: 600)
+    window.adapt_layout(window, None)
+    window.pages.set_visible_child_name("preview")
+    assert window.weather_controls.get_visible()
+
+
+def test_weather_animation_start_and_stop_are_explicit(window):
+    overlay = window.weather_animation
+    overlay.start_animation = Mock()
+    overlay.stop_animation = Mock()
+    overlay.overlay_process = SimpleNamespace(poll=lambda: None)
+    window.toggle_weather_overlay(None)
+    window.toggle_weather_overlay(None)
+    wait_for(lambda: not window._weather_busy)
+    overlay.start_animation.assert_called_once()
+    assert window.weather_overlay_button.get_label() == "Stop animation"
+    overlay.current_animation_type = "rain"
+    window.toggle_weather_overlay(None)
+    wait_for(lambda: not window._weather_busy)
+    overlay.stop_animation.assert_called_once()
+    assert window.weather_overlay_button.get_label() == "Start animation"
+    window.wallpaper_setter.set_wallpaper.assert_not_called()
+
+
+def test_weather_animation_failure_restores_start_control(window):
+    overlay = window.weather_animation
+    overlay.start_animation = Mock()
+    overlay.overlay_process = None
+    window.toggle_weather_overlay(None)
+    wait_for(lambda: not window._weather_busy)
+    assert window.weather_overlay_button.get_sensitive()
+    assert window.weather_overlay_button.get_label() == "Start animation"
+    assert "could not start" in window.status_label.get_text()

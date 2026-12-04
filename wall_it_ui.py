@@ -228,6 +228,7 @@ class ModernWindow:
         self._narrow = False
         self._selected_image = None
         self._preview_ready = False
+        self._weather_busy = False
         self._preview_worker = GenerationPool(GLib.idle_add, workers=1)
         self._import_worker = GenerationPool(GLib.idle_add, workers=1)
         self._monitor_worker = GenerationPool(GLib.idle_add, workers=1)
@@ -261,6 +262,19 @@ class ModernWindow:
         self.target_box.set_column_spacing(6)
         top.append(self.target_box)
         root.append(top)
+        self.weather_controls = Gtk.Box(spacing=8)
+        self.weather_controls.set_margin_start(18)
+        self.weather_controls.set_margin_end(18)
+        self.weather_controls.append(label("Weather", "muted"))
+        self.weather_suggest_button = button(
+            "weather-clear-symbolic", "Preview a weather-inspired wallpaper",
+            self.preview_weather, "Suggest wallpaper")
+        self.weather_controls.append(self.weather_suggest_button)
+        self.weather_overlay_button = Gtk.Button(label="Start animation")
+        self.weather_overlay_button.set_tooltip_text("Start or stop the animated desktop weather overlay")
+        self.weather_overlay_button.connect("clicked", self.toggle_weather_overlay)
+        self.weather_controls.append(self.weather_overlay_button)
+        root.append(self.weather_controls)
         tools = Gtk.Box(spacing=8)
         self.library_tools = tools
         margins(tools, 14)
@@ -742,11 +756,6 @@ class ModernWindow:
         more.append(button("preferences-system-symbolic", "Tray and system information",
                            lambda _: self.legacy.WallpaperAppLegacy.show_settings_dialog(self),
                            "Tray & System Settings"))
-        # Keep optional weather actions available, without a network request on startup.
-        more.append(button("weather-clear-symbolic", "Preview a weather-inspired wallpaper",
-                           self.preview_weather, "Weather-inspired Preview"))
-        more.append(button("media-playback-start-symbolic", "Start or stop the optional desktop overlay",
-                           self.toggle_weather_overlay, "Toggle Weather Overlay"))
         body.append(button("window-close-symbolic", "Close preferences", lambda _: window.close(), "Close"))
         window.present()
 
@@ -773,14 +782,31 @@ class ModernWindow:
         self._action_worker.submit(lambda: self.weather_sync.get_recommended_wallpaper(paths), ready)
 
     def toggle_weather_overlay(self, _):
+        if self._weather_busy:
+            return
+        stopping = self.weather_animation.current_animation_type is not None
+        self._weather_busy = True
+        self.weather_overlay_button.set_sensitive(False)
+        self.weather_overlay_button.set_label("Stopping…" if stopping else "Starting…")
+
         def work():
-            if self.weather_animation.current_animation_type is None:
-                self.weather_animation.start_animation()
-                return "Weather overlay started"
-            self.weather_animation.stop_animation()
-            return "Weather overlay stopped"
-        self._action_worker.submit(
-            work, lambda result, error: self.update_status(str(error) if error else result))
+            if stopping:
+                self.weather_animation.stop_animation()
+                return False
+            self.weather_animation.start_animation()
+            process = self.weather_animation.overlay_process
+            if process is None or process.poll() is not None:
+                self.weather_animation.current_animation_type = None
+                raise RuntimeError("Weather animation could not start; check the overlay dependency/logs")
+            return True
+
+        def ready(running, error):
+            self._weather_busy = False
+            self.weather_overlay_button.set_sensitive(True)
+            self.weather_overlay_button.set_label("Stop animation" if running else "Start animation")
+            self.update_status(str(error) if error else (
+                "Weather animation started" if running else "Weather animation stopped"))
+        self._action_worker.submit(work, ready)
 
     def on_random_clicked(self, _):
         # Tray's explicit random action still applies; the gallery shuffle previews.
