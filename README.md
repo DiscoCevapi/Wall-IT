@@ -28,9 +28,13 @@ Run the regression suite with `pytest -q tests`. GTK workflow tests use temporar
 
 The optional GPU weather overlay requires ModernGL 5.10 or newer and gtk4-layer-shell. Each display attaches a fresh ModernGL wrapper to its GTK-owned current context; on Wayland this uses EGL, not GLX or a separate headless context. GTK remains responsible for context ownership and presentation. Initialization failures return a nonzero exit status.
 
-Run `python3 tests/verify_weather_renderer.py --expect-monitors 2` from a live Wayland session to briefly render real snow on both outputs. The test checks distinct context wrappers, all six shader compilations, changing nontransparent framebuffer pixels, desktop-layer placement, clean private-IPC shutdown and unchanged wallpaper selections. Stop any existing weather overlay first.
+Each view loads its own connector's processed image from `awww query` or `swww query`, rather than sharing `~/.current-wallpaper` or guessing an image from the collection. Image changes refresh only the affected output. Failed queries preserve that output's cache; a temporarily deleted, unchanged source can retain its own decoded pixels. A new missing/corrupt source or known blank output clears its texture. Wallpaper-dependent effects then remain transparent instead of painting a different monitor's image or a grey fallback. Transparent particle effects can still run.
 
-If application windows cover the desktop, add `--show-above-windows` to temporarily expose the test's click-through snow surfaces above applications, avoiding compositor occlusion throttling. They return to the desktop layer before shutdown. The test does not contact the weather service; live weather selection is separate from this renderer check.
+Run `python3 tests/verify_weather_renderer.py --expect-monitors 2` from a live Wayland session to briefly render real snow on both outputs. Add `--effect rain --expect-distinct-wallpapers` or `--effect sun --expect-distinct-wallpapers` to test wallpaper-dependent effects with two different wallpapers. The test checks connector-specific GPU texture bytes against each processed source, distinct context wrappers, all six shader compilations, changing nontransparent framebuffer pixels, desktop-layer placement, clean private-IPC shutdown and unchanged wallpaper selections. Stop any existing weather overlay first.
+
+Add `--effect rain --missing-output DP-2` to simulate an unknown source without changing either daemon wallpaper; that output must render a transparent framebuffer. `--renderer /usr/lib/wall-it/wall-it-weather-overlay.py` verifies an installed renderer rather than the checkout.
+
+If application windows cover the desktop, add `--show-above-windows` to temporarily expose the test surfaces above applications, avoiding compositor occlusion throttling. They return to the desktop layer before shutdown. The test does not contact the weather service; live weather selection is separate from this renderer check.
 
 ### Redesign verification
 
