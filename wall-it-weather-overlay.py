@@ -35,6 +35,8 @@ import json
 import time
 import signal
 import argparse
+import re
+import subprocess
 import urllib.request
 from pathlib import Path
 
@@ -78,13 +80,11 @@ except Exception as exc:  # pragma: no cover
     print(f"\u274c moderngl is required: {exc}\n   Install: pip install --user --break-system-packages moderngl")
     sys.exit(1)
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 # ── Paths / IPC ──────────────────────────────────────────────────────────────
 IPC_DIR = Path.home() / ".cache" / "wall-it" / "weather-ipc"
 STOP_FILE = IPC_DIR / "stop"
-CURRENT_WALLPAPER_LINK = Path.home() / ".current-wallpaper"
-WALLPAPER_DIR = Path.home() / "Pictures" / "Wallpapers"
 MAX_TEXTURE_SIDE = 2560  # cap wallpaper texture size to save VRAM/bandwidth
 
 # ── Weather resolution ───────────────────────────────────────────────────────
@@ -766,23 +766,41 @@ FRAGMENTS = {
 NEEDS_WALLPAPER = {"rain", "storm", "sun"}
 
 
-def load_wallpaper_rgba():
-    """Return (width, height, rgba_bytes) for the current wallpaper, or None."""
-    path = None
-    if CURRENT_WALLPAPER_LINK.exists():
+def parse_wallpapers(text):
+    """Parse awww/swww query output without losing paths containing spaces."""
+    images = {}
+    for line in text.splitlines():
+        match = re.match(r"^\s*(?::\s*)?(\S+):.*?\bimage:\s*(.+)$", line)
+        if match:
+            images[match[1]] = Path(match[2]).expanduser().resolve()
+    return images
+
+
+def query_wallpapers():
+    """Return actual displayed images, {} for a blank daemon, None on failure.
+
+    Saved originals and the global symlink do not describe processed per-output
+    pixels. Never substitute them for the live daemon's images.
+    """
+    for tool in ("awww", "swww"):
         try:
-            path = CURRENT_WALLPAPER_LINK.resolve()
-        except Exception:
-            path = None
-    if (path is None or not path.exists()) and WALLPAPER_DIR.exists():
-        for f in sorted(WALLPAPER_DIR.iterdir()):
-            if f.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
-                path = f
-                break
-    if path is None or not path.exists():
+            result = subprocess.run(
+                [tool, "query"], capture_output=True, text=True, check=True,
+                stdin=subprocess.DEVNULL, timeout=1,
+            )
+            return parse_wallpapers(result.stdout)
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def load_wallpaper_rgba(path):
+    """Decode only this output's explicit source; never guess another image."""
+    if path is None:
         return None
     try:
-        img = Image.open(path).convert("RGBA")
+        with Image.open(path) as source:
+            img = ImageOps.exif_transpose(source).convert("RGBA")
         w, h = img.size
         scale = min(1.0, MAX_TEXTURE_SIDE / float(max(w, h)))
         if scale < 1.0:
@@ -793,13 +811,16 @@ def load_wallpaper_rgba():
         return None
 
 
-def wallpaper_signature():
-    """Cheap fingerprint of the current wallpaper for change detection."""
+def wallpaper_signature(path):
+    """Detect changes and atomic replacements of one output's actual image."""
+    if path is None:
+        return None
     try:
-        if CURRENT_WALLPAPER_LINK.is_symlink() or CURRENT_WALLPAPER_LINK.exists():
-            target = CURRENT_WALLPAPER_LINK.resolve()
-            return (str(target), target.stat().st_mtime)
-    except Exception:
+        target = Path(path).resolve()
+        stat = target.stat()
+        if target.is_file():
+            return (str(target), stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    except OSError:
         pass
     return None
 
@@ -807,15 +828,22 @@ def wallpaper_signature():
 class GLView:
     """Owns a GtkGLArea + its per-context moderngl resources for one monitor."""
 
-    def __init__(self, app):
+    def __init__(self, app, connector):
         self.app = app
+        self.connector = connector
+        self.wallpaper = None
+        self.wallpaper_path = None
+        self.wallpaper_gen = 0
+        self._wp_sig = None
         self.ctx = None
         self.programs = {}
         self.vaos = {}
         self.texture = None
         self.tex_gen = -1
+        self.update_wallpaper(app.wallpaper_paths.get(connector))
 
         self.area = Gtk.GLArea()
+        self.area.set_required_version(3, 3)
         self.area.set_has_depth_buffer(False)
         self.area.set_has_stencil_buffer(False)
         try:
@@ -826,14 +854,40 @@ class GLView:
         self.area.connect("render", self.on_render)
         self.area.connect("unrealize", self.on_unrealize)
 
+    def update_wallpaper(self, path):
+        """Update only this output; tolerate deletion of its cached source."""
+        signature = wallpaper_signature(path)
+        if signature is not None and signature == self._wp_sig:
+            return
+        if path == self.wallpaper_path and signature is None and self.wallpaper is not None:
+            # Some setters remove effect files after the daemon loads them.
+            # Keep only this same output/source's last successfully decoded data.
+            return
+        image = load_wallpaper_rgba(path) if signature is not None else None
+        if path == self.wallpaper_path and image is None and self.wallpaper is None:
+            return
+        self.wallpaper = image
+        self.wallpaper_path = path
+        self._wp_sig = signature if image is not None else None
+        self.wallpaper_gen += 1
+
     # ── GL lifecycle ─────────────────────────────────────────────────────────
     def on_realize(self, area):
         area.make_current()
         if area.get_error() is not None:
             print(f"\u274c GLArea error: {area.get_error()}")
+            self.app.fail()
             return
         try:
-            self.ctx = moderngl.create_context(require=330)
+            # GTK already owns the current EGL context. create_context() can
+            # fall back to GLX after the first window populates ModernGL's
+            # default cache. Explicit initialization attaches a NEW wrapper to
+            # this GLArea's current context, including on the second monitor.
+            # Do not use standalone=True: that would replace GTK's context.
+            moderngl.init_context()
+            self.ctx = moderngl.get_context()
+            if self.ctx.version_code < 330:
+                raise RuntimeError("Weather shaders require OpenGL 3.3 or newer")
         except Exception as exc:
             print(f"\u274c Failed to create GL context: {exc}")
             self.app.fail()
@@ -850,6 +904,7 @@ class GLView:
         self._upload_texture()
 
     def on_unrealize(self, area):
+        area.make_current()
         for vao in self.vaos.values():
             try:
                 vao.release()
@@ -879,24 +934,21 @@ class GLView:
             except Exception:
                 pass
             self.texture = None
-        wp = self.app.wallpaper
-        if wp is None:
-            # 1x1 neutral grey fallback so samplers still work.
-            self.texture = self.ctx.texture((1, 1), 4, bytes((90, 90, 95, 255)))
-        else:
+        wp = self.wallpaper
+        if wp is not None:
             w, h, data = wp
             self.texture = self.ctx.texture((w, h), 4, data)
-        self.texture.filter = (moderngl.LINEAR, moderngl.LINEAR)
-        self.texture.repeat_x = False
-        self.texture.repeat_y = False
-        self.tex_gen = self.app.wallpaper_gen
+            self.texture.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            self.texture.repeat_x = False
+            self.texture.repeat_y = False
+        self.tex_gen = self.wallpaper_gen
 
     # ── Per-frame render ─────────────────────────────────────────────────────
     def on_render(self, area, gl_context):
         if self.ctx is None:
             return True
 
-        if self.tex_gen != self.app.wallpaper_gen:
+        if self.tex_gen != self.wallpaper_gen:
             self._upload_texture()
 
         scale = area.get_scale_factor() or 1
@@ -914,6 +966,9 @@ class GLView:
 
         t = self.app.elapsed()
         for effect, params in self.app.effects:
+            if effect in NEEDS_WALLPAPER and self.texture is None:
+                # Unknown source: reveal the real wallpaper below this surface.
+                continue
             prog = self.programs.get(effect)
             vao = self.vaos.get(effect)
             if prog is None or vao is None:
@@ -945,13 +1000,12 @@ class WeatherOverlay:
     def __init__(self, force=None):
         self.force = force
         self.effects = resolve_effects(force)
-        self.wallpaper = load_wallpaper_rgba()
-        self.wallpaper_gen = 0
-        self._wp_sig = wallpaper_signature()
+        self.wallpaper_paths = query_wallpapers() or {}
         self.windows = []
         self.views = []
         self._start = time.monotonic()
         self._stopping = False
+        self._failed = False
         self.app = Gtk.Application(application_id="dev.wallit.WeatherOverlay")
         self.app.connect("activate", self.on_activate)
 
@@ -1014,7 +1068,8 @@ class WeatherOverlay:
             except Exception:
                 pass
 
-            view = GLView(self)
+            connector = monitor.get_connector() if monitor is not None else None
+            view = GLView(self, connector)
             win.set_child(view.area)
             win.connect("map", self._on_map)
             win.present()
@@ -1054,14 +1109,11 @@ class WeatherOverlay:
         return GLib.SOURCE_CONTINUE
 
     def _check_wallpaper(self):
-        sig = wallpaper_signature()
-        if sig != self._wp_sig:
-            self._wp_sig = sig
-            new_wp = load_wallpaper_rgba()
-            if new_wp is not None:
-                self.wallpaper = new_wp
-                self.wallpaper_gen += 1
-                print("\U0001f5bc\ufe0f  Wallpaper changed - reloading texture")
+        images = query_wallpapers()
+        if images is not None:
+            self.wallpaper_paths = images
+            for view in self.views:
+                view.update_wallpaper(images.get(view.connector))
         return GLib.SOURCE_CONTINUE
 
     def _refresh_weather(self):
@@ -1080,6 +1132,7 @@ class WeatherOverlay:
 
     # ── shutdown ─────────────────────────────────────────────────────────────
     def fail(self):
+        self._failed = True
         if not self._stopping:
             print("\u274c GPU initialisation failed - exiting")
             self.quit()
@@ -1096,7 +1149,8 @@ class WeatherOverlay:
         self.app.quit()
 
     def run(self):
-        return self.app.run(None)
+        status = self.app.run(None)
+        return status or int(self._failed)
 
 
 def main():

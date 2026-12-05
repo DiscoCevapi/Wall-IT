@@ -14,7 +14,8 @@ The GTK4 interface now separates browsing from desktop changes:
 - Choose **Apply to …** to change the desktop. Double-click remains a quick-apply shortcut.
 - On narrow windows, use the preview button to open a dedicated preview page and **Collection** to return.
 - **Fit with blurred background** exposes the existing Fit-Blur mode.
-- Preferences contain dynamic colors, automation, shortcut targeting, tray/system settings, imports and optional weather actions.
+- Weather suggestions and a clear **Start/Stop animation** control are available directly in the main window, including the narrow preview page.
+- Preferences contain dynamic colors, automation, shortcut targeting, tray/system settings and folder imports.
 - Removal moves an image into `.removed` rather than permanently deleting it. The confirmation defaults to Cancel.
 
 Preview generation does not apply wallpapers, save effect/fit choices, or invoke Matugen. Effects are rendered on a downsampled preview; full-resolution results can differ slightly. Apply operations are serialized and delegate theme synchronization to the existing setter once. A disconnected target cannot silently fall back to another display.
@@ -22,6 +23,18 @@ Preview generation does not apply wallpapers, save effect/fit choices, or invoke
 `wall_it_ui.py` contains the interface; `wall_it_library.py` contains deterministic collection ordering, bounded background workers, thumbnail caching and preview rendering. Desktop integrations can call `wall_it_ui.install(gui)` after configuring their backend adapters. The interface requires GTK 4.12 or newer.
 
 Run the regression suite with `pytest -q tests`. GTK workflow tests use temporary state and mocked wallpaper setters, and skip when no display is available.
+
+### Weather renderer verification
+
+The optional GPU weather overlay requires ModernGL 5.10 or newer and gtk4-layer-shell. Each display attaches a fresh ModernGL wrapper to its GTK-owned current context; on Wayland this uses EGL, not GLX or a separate headless context. GTK remains responsible for context ownership and presentation. Initialization failures return a nonzero exit status.
+
+Each view loads its own connector's processed image from `awww query` or `swww query`, rather than sharing `~/.current-wallpaper` or guessing an image from the collection. Image changes refresh only the affected output. Failed queries preserve that output's cache; a temporarily deleted, unchanged source can retain its own decoded pixels. A new missing/corrupt source or known blank output clears its texture. Wallpaper-dependent effects then remain transparent instead of painting a different monitor's image or a grey fallback. Transparent particle effects can still run.
+
+Run `python3 tests/verify_weather_renderer.py --expect-monitors 2` from a live Wayland session to briefly render real snow on both outputs. Add `--effect rain --expect-distinct-wallpapers` or `--effect sun --expect-distinct-wallpapers` to test wallpaper-dependent effects with two different wallpapers. The test checks connector-specific GPU texture bytes against each processed source, distinct context wrappers, all six shader compilations, changing nontransparent framebuffer pixels, desktop-layer placement, clean private-IPC shutdown and unchanged wallpaper selections. Stop any existing weather overlay first.
+
+Add `--effect rain --missing-output DP-2` to simulate an unknown source without changing either daemon wallpaper; that output must render a transparent framebuffer. `--renderer /usr/lib/wall-it/wall-it-weather-overlay.py` verifies an installed renderer rather than the checkout.
+
+If application windows cover the desktop, add `--show-above-windows` to temporarily expose the test surfaces above applications, avoiding compositor occlusion throttling. They return to the desktop layer before shutdown. The test does not contact the weather service; live weather selection is separate from this renderer check.
 
 ### Redesign verification
 
