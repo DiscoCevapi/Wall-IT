@@ -831,11 +831,23 @@ class GLView:
         area.make_current()
         if area.get_error() is not None:
             print(f"\u274c GLArea error: {area.get_error()}")
+            self.app.fail()
             return
         try:
-            self.ctx = moderngl.create_context(require=330)
+            # GtkGLArea owns a different EGL context for each monitor.
+            # create_context() only uses ModernGL's EGL-aware default loader
+            # on its first call; subsequent calls fall back to GLX detection
+            # on Linux, which fails on native Wayland. Reinitialize the wrapper
+            # around GTK's *current* context instead of creating/detecting one.
+            moderngl.init_context()
+            self.ctx = moderngl.get_context()
+            if self.ctx.version_code < 330:
+                raise ValueError(
+                    f"OpenGL 3.3 required, got {self.ctx.version_code}"
+                )
         except Exception as exc:
             print(f"\u274c Failed to create GL context: {exc}")
+            self.ctx = None
             self.app.fail()
             return
         for name, frag in FRAGMENTS.items():
